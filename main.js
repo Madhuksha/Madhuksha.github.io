@@ -1,17 +1,14 @@
+
 document.addEventListener('DOMContentLoaded', () => {
   const header = document.querySelector('header');
   const menu = document.querySelector('.menu');
   const nav = document.querySelector('nav');
   const progress = document.querySelector('.progress');
-
   const reducedMotion = window.matchMedia(
     '(prefers-reduced-motion: reduce)'
   ).matches;
 
-  // ==========================================
-  // HEADER AND SCROLL PROGRESS
-  // ==========================================
-
+  // Header compact state and reading progress.
   const updateHeader = () => {
     const maxScroll =
       document.documentElement.scrollHeight - window.innerHeight;
@@ -27,16 +24,9 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   updateHeader();
+  window.addEventListener('scroll', updateHeader, { passive: true });
 
-  window.addEventListener('scroll', updateHeader, {
-    passive: true
-  });
-
-
-  // ==========================================
-  // RESPONSIVE MOBILE NAVIGATION
-  // ==========================================
-
+  // Mobile navigation.
   if (menu && nav) {
     const closeMenu = () => {
       nav.classList.remove('open');
@@ -44,11 +34,12 @@ document.addEventListener('DOMContentLoaded', () => {
       menu.textContent = '☰';
     };
 
-    menu.addEventListener('click', () => {
-      const isOpen = nav.classList.toggle('open');
+    menu.setAttribute('aria-expanded', 'false');
 
-      menu.setAttribute('aria-expanded', String(isOpen));
-      menu.textContent = isOpen ? '×' : '☰';
+    menu.addEventListener('click', () => {
+      const open = nav.classList.toggle('open');
+      menu.setAttribute('aria-expanded', String(open));
+      menu.textContent = open ? '×' : '☰';
     });
 
     nav.querySelectorAll('a').forEach(link => {
@@ -56,31 +47,20 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     document.addEventListener('keydown', event => {
-      if (event.key === 'Escape') {
-        closeMenu();
-      }
+      if (event.key === 'Escape') closeMenu();
     });
 
     window.addEventListener('resize', () => {
-      if (window.innerWidth > 620) {
-        closeMenu();
-      }
-    });
+      if (window.innerWidth > 620) closeMenu();
+    }, { passive: true });
   }
 
-
-  // ==========================================
-  // SCROLL REVEAL ANIMATIONS
-  // ==========================================
-
+  // Reveal animations.
   const revealItems = document.querySelectorAll(
     '.section, .contact, .project'
   );
 
-  if (
-    'IntersectionObserver' in window &&
-    !reducedMotion
-  ) {
+  if ('IntersectionObserver' in window && !reducedMotion) {
     const observer = new IntersectionObserver(entries => {
       entries.forEach(entry => {
         if (entry.isIntersecting) {
@@ -88,40 +68,23 @@ document.addEventListener('DOMContentLoaded', () => {
           observer.unobserve(entry.target);
         }
       });
-    }, {
-      threshold: 0.12
-    });
+    }, { threshold: 0.12 });
 
     revealItems.forEach(item => {
       item.classList.add('reveal');
       observer.observe(item);
     });
-
   } else {
-    revealItems.forEach(item => {
-      item.classList.add('visible');
-    });
+    revealItems.forEach(item => item.classList.add('visible'));
   }
 
-
-  // ==========================================
-  // SKILL CARD POINTER EFFECT
-  // ==========================================
-
-  if (
-    !reducedMotion &&
-    window.matchMedia('(pointer: fine)').matches
-  ) {
+  // Skill-card pointer tilt.
+  if (!reducedMotion && window.matchMedia('(pointer: fine)').matches) {
     document.querySelectorAll('.skill').forEach(card => {
-
       card.addEventListener('pointermove', event => {
         const rect = card.getBoundingClientRect();
-
-        const x =
-          (event.clientX - rect.left) / rect.width - 0.5;
-
-        const y =
-          (event.clientY - rect.top) / rect.height - 0.5;
+        const x = (event.clientX - rect.left) / rect.width - 0.5;
+        const y = (event.clientY - rect.top) / rect.height - 0.5;
 
         card.style.transform =
           `perspective(800px) rotateX(${-y * 5}deg) ` +
@@ -131,21 +94,15 @@ document.addEventListener('DOMContentLoaded', () => {
       card.addEventListener('pointerleave', () => {
         card.style.transform = '';
       });
-
     });
   }
 
-
-  // ==========================================
-  // CURVED PROJECT CAROUSEL
-  // ==========================================
-
-  const track = document.querySelector('#projects-track');
+  // Continuous curved 3D project gallery.
   const carousel = document.querySelector('.projects-carousel');
+  const track = document.querySelector('#projects-track');
 
-  if (track && carousel) {
-
-    const cards = Array.from(
+  if (carousel && track) {
+    const originalCards = Array.from(
       track.querySelectorAll('.project-card')
     );
 
@@ -154,541 +111,400 @@ document.addEventListener('DOMContentLoaded', () => {
     const dots = carousel.querySelector('.carousel-dots');
     const count = carousel.querySelector('.carousel-count');
 
-    let activeIndex = 0;
-    let scrollTimer = 0;
-    let autoplayTimer = 0;
-    let pointerStart = null;
-    let interactionPaused = false;
+    if (originalCards.length) {
+      let baseWidth = 0;
+      let rafId = 0;
+      let lastFrame = 0;
+      let autoRunning = false;
+      let interactionPaused = false;
+      let resumeTimer = 0;
+      let pointerStart = null;
+      let activeIndex = 0;
+      let scrollSettleTimer = 0;
 
+      // Duplicate cards for seamless infinite movement.
+      originalCards.forEach(card => {
+        const clone = card.cloneNode(true);
+        clone.classList.add('is-clone');
+        clone.setAttribute('aria-hidden', 'true');
 
-    // ------------------------------------------
-    // RESPONSIVE VISIBLE CARD COUNT
-    // ------------------------------------------
+        clone.querySelectorAll('a, button, input, [tabindex]').forEach(el => {
+          el.setAttribute('tabindex', '-1');
+        });
 
-    const visibleCards = () => {
-      return window.innerWidth > 620 ? 2 : 1;
-    };
-
-    const maxIndex = () => {
-      return Math.max(
-        0,
-        cards.length - visibleCards()
-      );
-    };
-
-
-    // ------------------------------------------
-    // CAROUSEL CARD WIDTH
-    // ------------------------------------------
-
-    const stepSize = () => {
-      if (!cards[0]) return 0;
-
-      const styles = getComputedStyle(track);
-
-      const gap =
-        parseFloat(styles.columnGap || styles.gap) || 0;
-
-      return (
-        cards[0].getBoundingClientRect().width + gap
-      );
-    };
-
-
-    // ------------------------------------------
-    // CURVED CARD POSITIONING
-    // ------------------------------------------
-
-    const updateCurve = () => {
-
-      const trackRect = track.getBoundingClientRect();
-
-      const center =
-        trackRect.left + trackRect.width / 2;
-
-      const radius = Math.max(
-        trackRect.width / 2,
-        1
-      );
-
-      cards.forEach(card => {
-
-        const rect = card.getBoundingClientRect();
-
-        const cardCenter =
-          rect.left + rect.width / 2;
-
-        const distance = Math.max(
-          -1,
-          Math.min(
-            1,
-            (cardCenter - center) / radius
-          )
-        );
-
-        const curve = Math.abs(distance);
-
-        // Outer cards move slightly downward.
-        const verticalOffset = curve * 22;
-
-        // Slight rotation creates the curved gallery effect.
-        const rotation = distance * -2.6;
-
-        // Very subtle scale adjustment.
-        const scale = 1 - curve * 0.018;
-
-        card.style.setProperty(
-          '--curve-y',
-          `${verticalOffset.toFixed(2)}px`
-        );
-
-        card.style.setProperty(
-          '--curve-rotate',
-          `${rotation.toFixed(2)}deg`
-        );
-
-        card.style.setProperty(
-          '--curve-scale',
-          scale.toFixed(3)
-        );
-
+        track.appendChild(clone);
       });
-    };
 
+      const allCards = Array.from(
+        track.querySelectorAll('.project-card')
+      );
 
-    // ------------------------------------------
-    // UPDATE NAVIGATION AND PAGINATION
-    // ------------------------------------------
+      const measure = () => {
+        baseWidth = originalCards.reduce((total, card, index) => {
+          const style = getComputedStyle(card);
 
-    const updateControls = () => {
+          const margin =
+            (parseFloat(style.marginLeft) || 0) +
+            (parseFloat(style.marginRight) || 0);
 
-      const max = maxIndex();
+          return total +
+            card.getBoundingClientRect().width +
+            margin +
+            (index < originalCards.length - 1
+              ? parseFloat(getComputedStyle(track).gap) || 0
+              : 0);
+        }, 0);
 
-      if (prev) {
-        prev.disabled = activeIndex <= 0;
-      }
+        baseWidth += parseFloat(getComputedStyle(track).gap) || 0;
 
-      if (next) {
-        next.disabled = activeIndex >= max;
-      }
+        updateCurve();
+        updatePagination();
+      };
 
-      if (count) {
-        count.textContent =
-          `${String(activeIndex + 1).padStart(2, '0')} / ` +
-          `${String(max + 1).padStart(2, '0')}`;
-      }
+      const normalizeLoop = () => {
+        if (baseWidth <= 0) return;
 
-      if (dots) {
-        dots.querySelectorAll('button').forEach(
-          (dot, index) => {
+        if (track.scrollLeft >= baseWidth) {
+          track.scrollLeft -= baseWidth;
+        } else if (track.scrollLeft < 0) {
+          track.scrollLeft += baseWidth;
+        }
+      };
 
+      // Create the 3D curved arrangement.
+      const updateCurve = () => {
+        const bounds = track.getBoundingClientRect();
+        const centerX = bounds.left + bounds.width / 2;
+        const halfWidth = Math.max(bounds.width / 2, 1);
+
+        allCards.forEach(card => {
+          const rect = card.getBoundingClientRect();
+          const cardCenter = rect.left + rect.width / 2;
+
+          const normalized = Math.max(
+            -1.35,
+            Math.min(1.35, (cardCenter - centerX) / halfWidth)
+          );
+
+          const abs = Math.min(1, Math.abs(normalized));
+
+          const rotateY = normalized * -23;
+          const translateY = Math.pow(abs, 1.65) * 54;
+          const translateZ = -Math.pow(abs, 1.5) * 105;
+          const scale = 1 - abs * 0.075;
+
+          card.style.transform =
+            `translate3d(0, ${translateY.toFixed(1)}px, ` +
+            `${translateZ.toFixed(1)}px) ` +
+            `rotateY(${rotateY.toFixed(2)}deg) scale(${scale.toFixed(3)})`;
+
+          card.style.zIndex = String(
+            100 - Math.round(abs * 50)
+          );
+        });
+      };
+
+      const nearestCardPosition = () => {
+        const bounds = track.getBoundingClientRect();
+        const center = bounds.left + bounds.width / 2;
+
+        let nearest = 0;
+        let distance = Infinity;
+
+        allCards.forEach((card, index) => {
+          const rect = card.getBoundingClientRect();
+          const d = Math.abs(rect.left + rect.width / 2 - center);
+
+          if (d < distance) {
+            distance = d;
+            nearest = index;
+          }
+        });
+
+        return nearest;
+      };
+
+      const updatePagination = () => {
+        activeIndex =
+          nearestCardPosition() % originalCards.length;
+
+        if (dots) {
+          dots.querySelectorAll('button').forEach((dot, index) => {
             dot.setAttribute(
               'aria-current',
               String(index === activeIndex)
             );
-
-          }
-        );
-      }
-    };
-
-
-    // ------------------------------------------
-    // MOVE TO SELECTED PROJECT POSITION
-    // ------------------------------------------
-
-    const goTo = (index, smooth = true) => {
-
-      activeIndex = Math.max(
-        0,
-        Math.min(maxIndex(), index)
-      );
-
-      track.scrollTo({
-        left: activeIndex * stepSize(),
-
-        behavior:
-          smooth && !reducedMotion
-            ? 'smooth'
-            : 'auto'
-      });
-
-      updateControls();
-      updateCurve();
-    };
-
-
-    // ------------------------------------------
-    // GENERATE PAGINATION DOTS
-    // ------------------------------------------
-
-    const buildDots = () => {
-
-      if (!dots) return;
-
-      dots.replaceChildren();
-
-      for (
-        let index = 0;
-        index <= maxIndex();
-        index += 1
-      ) {
-
-        const dot = document.createElement('button');
-
-        dot.type = 'button';
-
-        dot.setAttribute(
-          'aria-label',
-          `Go to project position ${index + 1}`
-        );
-
-        dot.addEventListener('click', () => {
-          pauseAutoplay();
-          goTo(index);
-        });
-
-        dots.appendChild(dot);
-      }
-
-      updateControls();
-    };
-
-
-    // ------------------------------------------
-    // SYNCHRONIZE MANUAL SCROLLING
-    // ------------------------------------------
-
-    const syncFromScroll = () => {
-
-      const step = stepSize();
-
-      if (!step) return;
-
-      activeIndex = Math.max(
-        0,
-        Math.min(
-          maxIndex(),
-          Math.round(track.scrollLeft / step)
-        )
-      );
-
-      updateControls();
-      updateCurve();
-    };
-
-
-    // ------------------------------------------
-    // AUTOPLAY CONTROLS
-    // ------------------------------------------
-
-    const pauseAutoplay = () => {
-
-      interactionPaused = true;
-
-      window.clearInterval(autoplayTimer);
-
-      autoplayTimer = 0;
-    };
-
-
-    const startAutoplay = () => {
-
-      window.clearInterval(autoplayTimer);
-
-      if (
-        reducedMotion ||
-        document.hidden ||
-        interactionPaused ||
-        cards.length < 2
-      ) {
-        return;
-      }
-
-      // Move to the next position every 6.5 seconds.
-      autoplayTimer = window.setInterval(() => {
-
-        if (activeIndex >= maxIndex()) {
-
-          // Return to the first position smoothly.
-          goTo(0, false);
-
-        } else {
-
-          goTo(activeIndex + 1, true);
-
+          });
         }
 
-      }, 6500);
-    };
-
-
-    const resumeAutoplay = () => {
-
-      interactionPaused = false;
-
-      startAutoplay();
-    };
-
-
-    // ------------------------------------------
-    // PREVIOUS AND NEXT BUTTONS
-    // ------------------------------------------
-
-    if (prev) {
-      prev.addEventListener('click', () => {
-
-        pauseAutoplay();
-
-        goTo(activeIndex - 1);
-
-      });
-    }
-
-    if (next) {
-      next.addEventListener('click', () => {
-
-        pauseAutoplay();
-
-        goTo(activeIndex + 1);
-
-      });
-    }
-
-
-    // ------------------------------------------
-    // TRACK SCROLL EVENT
-    // ------------------------------------------
-
-    track.addEventListener('scroll', () => {
-
-      window.clearTimeout(scrollTimer);
-
-      scrollTimer = window.setTimeout(
-        syncFromScroll,
-        65
-      );
-
-      updateCurve();
-
-    }, {
-      passive: true
-    });
-
-
-    // ------------------------------------------
-    // KEYBOARD NAVIGATION
-    // ------------------------------------------
-
-    track.addEventListener('keydown', event => {
-
-      if (event.key === 'ArrowRight') {
-
-        event.preventDefault();
-
-        pauseAutoplay();
-
-        goTo(activeIndex + 1);
-
-      } else if (event.key === 'ArrowLeft') {
-
-        event.preventDefault();
-
-        pauseAutoplay();
-
-        goTo(activeIndex - 1);
-
-      } else if (event.key === 'Home') {
-
-        event.preventDefault();
-
-        pauseAutoplay();
-
-        goTo(0);
-
-      } else if (event.key === 'End') {
-
-        event.preventDefault();
-
-        pauseAutoplay();
-
-        goTo(maxIndex());
-
-      }
-
-    });
-
-
-    // ------------------------------------------
-    // PAUSE WHEN VISITORS INTERACT
-    // ------------------------------------------
-
-    carousel.addEventListener(
-      'mouseenter',
-      pauseAutoplay
-    );
-
-    carousel.addEventListener(
-      'mouseleave',
-      resumeAutoplay
-    );
-
-    carousel.addEventListener(
-      'focusin',
-      pauseAutoplay
-    );
-
-    carousel.addEventListener('focusout', event => {
-
-      if (!carousel.contains(event.relatedTarget)) {
-        resumeAutoplay();
-      }
-
-    });
-
-    track.addEventListener(
-      'touchstart',
-      pauseAutoplay,
-      { passive: true }
-    );
-
-    track.addEventListener(
-      'touchend',
-      resumeAutoplay,
-      { passive: true }
-    );
-
-    track.addEventListener(
-      'touchcancel',
-      resumeAutoplay,
-      { passive: true }
-    );
-
-
-    // ------------------------------------------
-    // DESKTOP MOUSE DRAG
-    // ------------------------------------------
-
-    track.addEventListener('pointerdown', event => {
-
-      if (
-        event.pointerType !== 'mouse' ||
-        event.button !== 0 ||
-        event.target.closest('a, button')
-      ) {
-        return;
-      }
-
-      pauseAutoplay();
-
-      pointerStart = {
-        x: event.clientX,
-        scrollLeft: track.scrollLeft
+        if (count) {
+          count.textContent =
+            `${String(activeIndex + 1).padStart(2, '0')} / ` +
+            `${String(originalCards.length).padStart(2, '0')}`;
+        }
       };
 
-      track.classList.add('is-dragging');
+      // Navigate to the nearest matching card in the infinite loop.
+      const scrollToCard = index => {
+        const wanted =
+          (index + originalCards.length) % originalCards.length;
 
-      track.setPointerCapture(event.pointerId);
+        const trackRect = track.getBoundingClientRect();
+        const center = trackRect.left + trackRect.width / 2;
 
-    });
+        let target = null;
+        let nearestDistance = Infinity;
 
+        allCards.forEach((card, position) => {
+          if (position % originalCards.length !== wanted) return;
 
-    track.addEventListener('pointermove', event => {
+          const rect = card.getBoundingClientRect();
+          const distance = Math.abs(
+            rect.left + rect.width / 2 - center
+          );
 
-      if (!pointerStart) return;
+          if (distance < nearestDistance) {
+            nearestDistance = distance;
+            target = card;
+          }
+        });
 
-      track.scrollLeft =
-        pointerStart.scrollLeft -
-        (event.clientX - pointerStart.x);
+        if (!target) return;
 
-    });
+        const cardRect = target.getBoundingClientRect();
+        const delta =
+          cardRect.left + cardRect.width / 2 - center;
 
+        track.scrollTo({
+          left: track.scrollLeft + delta,
+          behavior: reducedMotion ? 'auto' : 'smooth'
+        });
+      };
 
-    const endDrag = () => {
+      // Pagination dots.
+      const buildDots = () => {
+        if (!dots) return;
 
-      if (!pointerStart) return;
+        dots.replaceChildren();
 
-      pointerStart = null;
+        originalCards.forEach((card, index) => {
+          const dot = document.createElement('button');
+          dot.type = 'button';
+          dot.setAttribute('aria-label', `Show project ${index + 1}`);
 
-      track.classList.remove('is-dragging');
+          dot.addEventListener('click', () => {
+            pauseForInteraction();
+            scrollToCard(index);
+          });
 
-      syncFromScroll();
+          dots.appendChild(dot);
+        });
 
-    };
+        updatePagination();
+      };
 
+      // Slow continuous movement.
+      const speed = 15; // Pixels per second.
 
-    track.addEventListener('pointerup', endDrag);
-    track.addEventListener('pointercancel', endDrag);
-    track.addEventListener('lostpointercapture', endDrag);
+      const animate = timestamp => {
+        if (!autoRunning) return;
 
+        if (!lastFrame) lastFrame = timestamp;
 
-    // ------------------------------------------
-    // PAUSE WHEN TAB IS NOT VISIBLE
-    // ------------------------------------------
+        const delta = Math.min(timestamp - lastFrame, 40);
+        lastFrame = timestamp;
 
-    document.addEventListener(
-      'visibilitychange',
-      () => {
+        if (!interactionPaused && !document.hidden) {
+          track.scrollLeft += speed * delta / 1000;
 
-        if (document.hidden) {
-
-          window.clearInterval(autoplayTimer);
-
-          autoplayTimer = 0;
-
-        } else {
-
-          startAutoplay();
-
+          normalizeLoop();
+          updateCurve();
+          updatePagination();
         }
 
-      }
-    );
+        rafId = requestAnimationFrame(animate);
+      };
 
+      const startAuto = () => {
+        if (reducedMotion || autoRunning || document.hidden) return;
 
-    // ------------------------------------------
-    // INITIALIZE CAROUSEL
-    // ------------------------------------------
+        autoRunning = true;
+        lastFrame = 0;
+        rafId = requestAnimationFrame(animate);
+      };
 
-    buildDots();
+      const stopAuto = () => {
+        autoRunning = false;
 
-    updateCurve();
+        if (rafId) cancelAnimationFrame(rafId);
 
-    startAutoplay();
+        rafId = 0;
+        lastFrame = 0;
+      };
 
+      const pauseForInteraction = () => {
+        interactionPaused = true;
+        window.clearTimeout(resumeTimer);
+        resumeTimer = 0;
+      };
 
-    // ------------------------------------------
-    // HANDLE SCREEN RESIZING
-    // ------------------------------------------
+      const resumeAfterInteraction = () => {
+        window.clearTimeout(resumeTimer);
 
-    window.addEventListener('resize', () => {
+        resumeTimer = window.setTimeout(() => {
+          interactionPaused = false;
+        }, 1800);
+      };
 
-      const previousIndex = activeIndex;
+      // Native scrolling and trackpad support.
+      track.addEventListener('scroll', () => {
+        normalizeLoop();
+        updateCurve();
 
-      buildDots();
+        window.clearTimeout(scrollSettleTimer);
 
-      goTo(
-        Math.min(previousIndex, maxIndex()),
-        false
+        scrollSettleTimer = window.setTimeout(
+          updatePagination,
+          90
+        );
+      }, { passive: true });
+
+      // Previous and next.
+      prev?.addEventListener('click', () => {
+        pauseForInteraction();
+        scrollToCard(activeIndex - 1);
+        resumeAfterInteraction();
+      });
+
+      next?.addEventListener('click', () => {
+        pauseForInteraction();
+        scrollToCard(activeIndex + 1);
+        resumeAfterInteraction();
+      });
+
+      // Keyboard navigation.
+      track.addEventListener('keydown', event => {
+        if (
+          event.key === 'ArrowLeft' ||
+          event.key === 'ArrowRight'
+        ) {
+          event.preventDefault();
+          pauseForInteraction();
+
+          scrollToCard(
+            activeIndex + (event.key === 'ArrowRight' ? 1 : -1)
+          );
+
+          resumeAfterInteraction();
+
+        } else if (event.key === 'Home') {
+          event.preventDefault();
+          pauseForInteraction();
+          scrollToCard(0);
+          resumeAfterInteraction();
+
+        } else if (event.key === 'End') {
+          event.preventDefault();
+          pauseForInteraction();
+          scrollToCard(originalCards.length - 1);
+          resumeAfterInteraction();
+        }
+      });
+
+      // Pause while visitors interact.
+      carousel.addEventListener('mouseenter', pauseForInteraction);
+      carousel.addEventListener('mouseleave', resumeAfterInteraction);
+      carousel.addEventListener('focusin', pauseForInteraction);
+
+      carousel.addEventListener('focusout', event => {
+        if (!carousel.contains(event.relatedTarget)) {
+          resumeAfterInteraction();
+        }
+      });
+
+      track.addEventListener(
+        'touchstart',
+        pauseForInteraction,
+        { passive: true }
       );
 
-      updateCurve();
+      track.addEventListener(
+        'touchend',
+        resumeAfterInteraction,
+        { passive: true }
+      );
 
-    }, {
-      passive: true
-    });
+      track.addEventListener(
+        'touchcancel',
+        resumeAfterInteraction,
+        { passive: true }
+      );
 
+      // Desktop mouse dragging.
+      track.addEventListener('pointerdown', event => {
+        if (
+          event.pointerType !== 'mouse' ||
+          event.button !== 0 ||
+          event.target.closest('a, button')
+        ) return;
+
+        pauseForInteraction();
+
+        pointerStart = {
+          x: event.clientX,
+          scrollLeft: track.scrollLeft
+        };
+
+        track.classList.add('is-dragging');
+        track.setPointerCapture(event.pointerId);
+      });
+
+      track.addEventListener('pointermove', event => {
+        if (!pointerStart) return;
+
+        track.scrollLeft =
+          pointerStart.scrollLeft -
+          (event.clientX - pointerStart.x);
+
+        normalizeLoop();
+      });
+
+      const finishDrag = () => {
+        if (!pointerStart) return;
+
+        pointerStart = null;
+        track.classList.remove('is-dragging');
+        resumeAfterInteraction();
+      };
+
+      track.addEventListener('pointerup', finishDrag);
+      track.addEventListener('pointercancel', finishDrag);
+      track.addEventListener('lostpointercapture', finishDrag);
+
+      // Stop animation when the browser tab is hidden.
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          stopAuto();
+        } else {
+          startAuto();
+        }
+      });
+
+      // Initialize after layout is ready.
+      requestAnimationFrame(() => {
+        measure();
+        buildDots();
+        startAuto();
+      });
+
+      window.addEventListener('resize', measure, { passive: true });
+    }
   }
 
-
-  // ==========================================
-  // AUTOMATIC COPYRIGHT YEAR
-  // ==========================================
-
+  // Current year.
   const year = document.querySelector('#year');
 
   if (year) {
     year.textContent = new Date().getFullYear();
   }
-
 });
